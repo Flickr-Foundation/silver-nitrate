@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 1.8.2 - 2026-12-01
+
+`FlickrLoginManager` now sends a `FlickrFoundation/<version>` User-Agent on its OAuth requests, instead of httpx's default.  Flickr answers requests whose User-Agent mentions httpx with an HTTP 502, which broke "Log in with Flickr".  Pass `user_agent=` to override it.
+
+## 1.8.1 - 2025-07-01
+
+Bump the version number.
+
 ## 1.8.0 - 2025-07-01
 
 Replace `nitrate.passwords` with `nitrate.mock_keyring`, a pytest fixture which is a bit clearer and better documented.
