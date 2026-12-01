@@ -105,24 +105,42 @@ def test_complete_login_flow(
     }
 
 
+@pytest.mark.parametrize(
+    "user_agent, expected",
+    [
+        (None, DEFAULT_USER_AGENT),
+        ("MyFoundationApp/2.0", "MyFoundationApp/2.0"),
+    ],
+)
 def test_requests_use_flickrfoundation_user_agent(
-    login_manager: FlickrLoginManager,
+    user_agent: str | None, expected: str
 ) -> None:
     """
-    OAuth requests identify themselves as the Flickr Foundation, not httpx,
-    because Flickr rejects httpx's default User-Agent.
+    Both OAuth token requests identify themselves as the Flickr Foundation
+    (or the caller's own User-Agent), never httpx, because Flickr rejects
+    httpx's default User-Agent.
     """
-    seen: list[str] = []
+    seen: dict[str, str] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         """
-        Record the User-Agent and reply like Flickr's request_token endpoint.
+        Record the User-Agent and reply like the Flickr endpoint that was called.
         """
-        seen.append(request.headers["User-Agent"])
-        return httpx.Response(
-            200,
-            text="oauth_callback_confirmed=true&oauth_token=t&oauth_token_secret=s",
-        )
+        seen[request.url.path] = request.headers["User-Agent"]
+
+        if request.url.path == "/services/oauth/request_token":
+            return httpx.Response(
+                200,
+                text="oauth_callback_confirmed=true&oauth_token=t&oauth_token_secret=s",
+            )
+        else:
+            return httpx.Response(
+                200,
+                text=(
+                    "fullname=Flickr%20User&oauth_token=a&oauth_token_secret=b"
+                    "&user_nsid=123456789%40N04&username=flickruser"
+                ),
+            )
 
     transport = httpx.MockTransport(handler)
     original_init = httpx.Client.__init__
@@ -134,10 +152,26 @@ def test_requests_use_flickrfoundation_user_agent(
         kwargs["transport"] = transport
         original_init(self, *args, **kwargs)
 
+    if user_agent is None:
+        login_manager = FlickrLoginManager(client_id="123", client_secret="456")
+    else:
+        login_manager = FlickrLoginManager(
+            client_id="123", client_secret="456", user_agent=user_agent
+        )
+
     with pytest.MonkeyPatch.context() as m:
         m.setattr(httpx.Client, "__init__", init_with_mock_transport)
-        login_manager.authorize(callback_url="http://localhost/callback")
+        authorize_resp = login_manager.authorize(
+            callback_url="http://localhost/callback"
+        )
+        login_manager.get_access_token(
+            authorization_resp_url="http://localhost/callback?oauth_token=t&oauth_verifier=v",
+            request_token=authorize_resp["request_token"],
+        )
 
-    assert seen == [DEFAULT_USER_AGENT]
+    assert seen == {
+        "/services/oauth/request_token": expected,
+        "/services/oauth/access_token": expected,
+    }
     assert DEFAULT_USER_AGENT.startswith("FlickrFoundation/")
     assert "httpx" not in DEFAULT_USER_AGENT
