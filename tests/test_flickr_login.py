@@ -4,12 +4,14 @@ Tests for ``nitrate.flickr_login``.
 
 from collections.abc import Iterator
 import os
+from typing import Any
 
+import httpx
 import pytest
 import vcr
 from vcr.cassette import Cassette
 
-from nitrate.flickr_login import FlickrLoginManager
+from nitrate.flickr_login import DEFAULT_USER_AGENT, FlickrLoginManager
 
 
 @pytest.fixture
@@ -101,3 +103,41 @@ def test_complete_login_flow(
         "user_nsid": "199258389@N04",
         "username": "alexwlchan",
     }
+
+
+def test_requests_use_flickrfoundation_user_agent(
+    login_manager: FlickrLoginManager,
+) -> None:
+    """
+    OAuth requests identify themselves as the Flickr Foundation, not httpx,
+    because Flickr rejects httpx's default User-Agent.
+    """
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """
+        Record the User-Agent and reply like Flickr's request_token endpoint.
+        """
+        seen.append(request.headers["User-Agent"])
+        return httpx.Response(
+            200,
+            text="oauth_callback_confirmed=true&oauth_token=t&oauth_token_secret=s",
+        )
+
+    transport = httpx.MockTransport(handler)
+    original_init = httpx.Client.__init__
+
+    def init_with_mock_transport(self: httpx.Client, *args: Any, **kwargs: Any) -> None:
+        """
+        Create the client as normal, but send its requests to ``handler``.
+        """
+        kwargs["transport"] = transport
+        original_init(self, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(httpx.Client, "__init__", init_with_mock_transport)
+        login_manager.authorize(callback_url="http://localhost/callback")
+
+    assert seen == [DEFAULT_USER_AGENT]
+    assert DEFAULT_USER_AGENT.startswith("FlickrFoundation/")
+    assert "httpx" not in DEFAULT_USER_AGENT

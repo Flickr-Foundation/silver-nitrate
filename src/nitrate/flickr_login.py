@@ -11,10 +11,22 @@ import typing
 
 from authlib.integrations.httpx_client import OAuth1Client
 
+from . import __version__
 from .types import validate_type
 
 
-__all__ = ["FlickrLoginManager", "RequestToken", "AuthorizationResponse", "AccessToken"]
+__all__ = [
+    "DEFAULT_USER_AGENT",
+    "FlickrLoginManager",
+    "RequestToken",
+    "AuthorizationResponse",
+    "AccessToken",
+]
+
+
+# Flickr rejects requests whose User-Agent mentions httpx (they get an
+# HTTP 502), so we always send our own.
+DEFAULT_USER_AGENT = f"FlickrFoundation/{__version__} (+https://www.flickr.org)"
 
 
 class FlickrLoginManager:
@@ -28,9 +40,11 @@ class FlickrLoginManager:
         *,
         client_id: str,
         client_secret: str,
+        user_agent: str = DEFAULT_USER_AGENT,
     ):
         self.client_id = client_id
         self.client_secret = client_secret
+        self.user_agent = user_agent
 
     def authorize(
         self,
@@ -56,6 +70,7 @@ class FlickrLoginManager:
             client_id=self.client_id,
             client_secret=self.client_secret,
             signature_type="QUERY",
+            headers={"User-Agent": self.user_agent},
         )
 
         # Step 1: Get a Request Token
@@ -114,6 +129,7 @@ class FlickrLoginManager:
             client_secret=self.client_secret,
             token=request_token["oauth_token"],
             token_secret=request_token["oauth_token_secret"],
+            headers={"User-Agent": self.user_agent},
         )
 
         # Parse the authorization response from Flickr -- that is, extract
